@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PresentFace</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:12px;background:#f4f6fb;color:#172033}
+section{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 8px}
+input,button{width:100%;box-sizing:border-box;padding:12px;margin:5px 0;font-size:16px;border-radius:8px}
+input{border:1px solid #bbc}
+button{border:0;background:#2563eb;color:#fff}
+button:disabled{background:#99a}
+video{width:100%;border-radius:12px;transform:scaleX(-1);background:#000}
+#status{position:sticky;top:0;background:#172033;color:#fff;padding:12px;border-radius:8px;margin-bottom:8px}
+li{margin:4px 0}
+</style>
+</head>
+<body>
+<h1>PresentFace</h1>
+<div id="status">Loading face models...</div>
+<video id="cam" autoplay muted playsinline></video>
+
+<section>
+<h2>1. Teacher: set class location</h2>
+<input id="radius" type="number" value="100" min="20" placeholder="Radius in metres">
+<button id="setLoc">Use my current location</button>
+</section>
+
+<section>
+<h2>2. Register student</h2>
+<input id="name" placeholder="Student name">
+<label><input id="consent" type="checkbox" style="width:auto"> I agree to save my face data on this device</label>
+<button id="register" class="face" disabled>Register face</button>
+</section>
+
+<section>
+<h2>3. Mark attendance</h2>
+<button id="mark" class="face" disabled>Mark my attendance</button>
+</section>
+
+<section>
+<h2>Attendance</h2>
+<ul id="list"></ul>
+<button id="csv">Download CSV</button>
+<button id="reset">Delete all data</button>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
+<script>
+const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
+const $ = id => document.getElementById(id);
+const say = text => $('status').textContent = text;
+const load = (key, fallback) => JSON.parse(localStorage.getItem(key)) ?? fallback;
+const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function start() {
+  try {
+    await faceapi.nets.tinyFaceDetector.loadFromUri(MODELS);
+    await faceapi.nets.faceLandmark68Net.loadFromUri(MODELS);
+    await faceapi.nets.faceRecognitionNet.loadFromUri(MODELS);
+    $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    document.querySelectorAll('.face').forEach(b => b.disabled = false);
+    say('Ready');
+  } catch (e) {
+    say('Could not start: ' + e.message + '. Allow camera and open over https.');
+  }
+}
+
+// Returns the single face in view, or null
+async function readFace() {
+  const faces = await faceapi
+    .detectAllFaces($('cam'), new faceapi.TinyFaceDetectorOptions())
+    .withFaceLandmarks()
+    .withFaceDescriptors();
+  return faces.length === 1 ? faces[0] : null;
+}
+
+// Where the nose sits between the two sides of the face: about 0.5 means straight
+function turn(face) {
+  const p = face.landmarks.positions;
+  return (p[30].x - p[0].x) / (p[16].x - p[0].x);
+}
+
+async function waitFor(test, message) {
+  say(message);
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const face = await readFace();
+    if (face && test(turn(face))) return face;
+    await sleep(100);
+  }
+  throw new Error('Time out. Try again with good light and only one face.');
+}
+
+const straight = t => t > 0.43 && t < 0.57;
+
+function getPosition() {
+  return new Promise((resolve, reject) =>
+    navigator.geolocation.getCurrentPosition(p => resolve(p.coords), reject,
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+}
+
+function metres(a, b) {
+  const rad = d => d * Math.PI / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 +
+    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) *
+    Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+
+async function run(button, job) {
+  const buttons = document.querySelectorAll('.face');
+  buttons.forEach(b => b.disabled = true);
+  try { await job(); }
+  catch (e) { say('❌ ' + e.message); }
+  buttons.forEach(b => b.disabled = false);
+}
+
+$('setLoc').onclick = async () => {
+  try {
+    say('Getting location...');
+    const c = await getPosition();
+    const radius = Number($('radius').value) || 100;
+    save('place', { latitude: c.latitude, longitude: c.longitude, radius });
+    say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
+  } catch (e) { say('❌ ' + e.message); }
+};
+
+$('register').onclick = e => run(e.target, async () => {
+  const name = $('name').value.trim();
+  if (!name) throw new Error('Enter your name');
+  if (!$('consent').checked) throw new Error('Please tick the consent box');
+  const face = await waitFor(straight, 'Look straight at the camera');
+  const students = load('students', []).filter(s => s.name !== name);
+  students.push({ name, face: Array.from(face.descriptor) });
+  save('students', students);
+  say('✅ Registered ' + name);
+});
+
+$('mark').onclick = e => run(e.target, async () => {
+  const place = load('place', null);
+  const students = load('students', []);
+  if (!place) throw new Error('Class location is not set');
+  if (!students.length) throw new Error('No student is registered');
+
+  say('Checking location...');
+  const here = await getPosition();
+  if (here.accuracy > 100) throw new Error('GPS is not accurate enough. Move near a window.');
+  const distance = metres(place, here);
+  if (distance > place.radius) throw new Error('You are ' + Math.round(distance) + ' m away from class');
+
+  const matcher = new faceapi.FaceMatcher(students.map(s =>
+    new faceapi.LabeledFaceDescriptors(s.name, [new Float32Array(s.face)])), 0.5);
+
+  const first = await waitFor(straight, 'Look straight');
+  const who = matcher.findBestMatch(first.descriptor).label;
+  if (who === 'unknown') throw new Error('Face not recognised');
+
+  // Random liveness challenge, so a still photo cannot just sit in front of the camera
+  const left = Math.random() < 0.5;
+  await waitFor(t => left ? t > 0.63 : t < 0.37, 'Turn your head to your ' + (left ? 'LEFT' : 'RIGHT'));
+  const last = await waitFor(straight, 'Now look straight again');
+  if (matcher.findBestMatch(last.descriptor).label !== who) throw new Error('Face changed during the check');
+
+  const today = new Date().toLocaleDateString('en-IN');
+  const records = load('records', []);
+  if (records.some(r => r.name === who && r.date === today)) throw new Error(who + ' is already marked today');
+  records.push({ name: who, date: today, time: new Date().toLocaleTimeString('en-IN') });
+  save('records', records);
+  show();
+  say('✅ Present: ' + who);
+});
+
+function show() {
+  $('list').replaceChildren(...load('records', []).map(r => {
+    const li = document.createElement('li');
+    li.textContent = `${r.name} - ${r.date} ${r.time}`;
+    return li;
+  }));
+}
+
+$('csv').onclick = () => {
+  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const rows = [['Name', 'Date', 'Time'], ...load('records', []).map(r => [r.name, r.date, r.time])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = 'attendance.csv';
+  a.click();
+};
+
+$('reset').onclick = () => {
+  if (confirm('Delete all saved faces and attendance?')) { localStorage.clear(); show(); say('Deleted'); }
+};
+
+show();
+start();
+</script>
+</body>
+</html>
