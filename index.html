@@ -138,16 +138,26 @@ function celebrate() {
 }
 
 async function start() {
+  // Open the camera first, so the preview shows while the face models download
   try {
-    await faceapi.nets.tinyFaceDetector.loadFromUri(MODELS);
-    await faceapi.nets.faceLandmark68Net.loadFromUri(MODELS);
-    await faceapi.nets.faceRecognitionNet.loadFromUri(MODELS);
     $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+  } catch (e) {
+    say('❌ Camera blocked: ' + e.message + '. Allow camera and refresh.');
+    return;
+  }
+  try {
+    let done = 0;
+    say('Camera on. Loading face models 0/3...');
+    await Promise.all([faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet]
+      .map(async net => {
+        await net.loadFromUri(MODELS);
+        say('Camera on. Loading face models ' + (++done) + '/3...');
+      }));
     document.querySelectorAll('.face').forEach(b => b.disabled = false);
     say('Ready');
     watchFace();
   } catch (e) {
-    say('Could not start: ' + e.message + '. Allow camera and open over https.');
+    say('❌ Face models did not load: ' + e.message + '. Check internet and refresh.');
   }
 }
 
