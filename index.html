@@ -23,54 +23,119 @@ button:active{transform:scale(.98)}
 button:disabled{background:#c7cbe0}
 #csv{background:#e0e7ff;color:#3730a3}
 #reset{background:#fff;color:#dc2626;border:1.5px solid #fecaca}
-video{display:block;width:100%;aspect-ratio:3/4;max-height:52vh;object-fit:cover;border-radius:22px;border:4px solid #fff;box-shadow:0 8px 22px rgba(30,27,75,.2);transform:scaleX(-1);background:#1e1b4b;margin-bottom:14px}
+video{display:block;width:100%;height:34vh;object-fit:cover;border-radius:22px;border:4px solid #fff;box-shadow:0 8px 22px rgba(30,27,75,.2);transform:scaleX(-1);background:#1e1b4b;margin-bottom:14px}
 #status{position:sticky;top:8px;z-index:1;background:var(--ink);color:#fff;padding:14px;border-radius:14px;margin-bottom:12px;text-align:center;font-weight:600}
 ul{list-style:none;padding:0;margin:0 0 8px}
 li{padding:11px 12px;margin:6px 0;background:#ecfdf5;border-left:4px solid #10b981;border-radius:10px;font-size:14px}
 ul:empty::after{content:"No attendance yet";color:var(--muted);font-size:14px}
+.stats{display:flex;gap:10px;margin-bottom:12px}
+.stats div{flex:1;background:#fff;border-radius:14px;padding:10px;text-align:center;font-size:13px;color:var(--muted)}
+.stats b{display:block;font-size:19px;color:var(--brand)}
+.steps{display:flex;gap:6px;margin-bottom:12px}
+.steps span{flex:1;text-align:center;font-size:12px;padding:8px 2px;border-radius:20px;background:#fff;color:var(--muted);transition:.3s}
+.steps span.now{background:var(--brand);color:#fff;transform:scale(1.06)}
+.steps span.done{background:#10b981;color:#fff}
+.cam{position:relative}
+.guide{position:absolute;inset:12% 20%;border:3px dashed rgba(255,255,255,.7);border-radius:50%}
+.scan{position:absolute;left:8%;right:8%;top:10%;height:3px;background:#22d3ee;box-shadow:0 0 16px 4px #22d3ee;display:none}
+.busy .scan{display:block;animation:scan 1.6s ease-in-out infinite alternate}
+.busy .guide{border-color:#22d3ee;border-style:solid}
+@keyframes scan{to{top:86%}}
+#arrow{position:absolute;top:40%;left:0;right:0;text-align:center;font-size:80px;color:#fff;text-shadow:0 2px 12px #000}
+.confetti{position:fixed;top:-12px;width:9px;height:14px;z-index:9;animation:fall 1.8s linear forwards}
+@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+body{padding-bottom:90px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;max-width:480px;margin:auto;background:#fff;box-shadow:0 -4px 16px rgba(30,27,75,.12);z-index:5}
+nav button{margin:0;border-radius:0;background:#fff;color:var(--muted);font-size:12px;padding:10px 2px}
+nav button i{display:block;font-size:22px;font-style:normal}
+nav button.on{color:var(--brand);background:#eef2ff}
+.tab{display:none}.tab.on{display:block}
+#hint{background:#fef3c7;border-radius:14px;padding:12px;margin-bottom:12px;text-align:center;font-size:14px;cursor:pointer}
+#voice{width:auto;position:absolute;right:12px;top:12px;margin:0;padding:8px 10px;background:rgba(255,255,255,.2)}
+.big{font-size:20px;padding:20px}
+header{position:relative}
+.seen .guide{border-color:#34d399;border-style:solid}
 </style>
 </head>
 <body>
 <header>
+<button id="voice">🔇</button>
 <h1>PresentFace</h1>
 <p>Face + location attendance</p>
 </header>
 <div id="status">Loading face models...</div>
-<video id="cam" autoplay muted playsinline></video>
+<div id="hint"></div>
+<div class="stats"><div><b id="total">0</b>Registered</div><div><b id="present">0</b>Present today</div></div>
+<div class="steps"><span>📍 Location</span><span>🙂 Face</span><span>↔️ Liveness</span><span>✅ Done</span></div>
+<div class="cam" id="camBox"><video id="cam" autoplay muted playsinline></video><div class="guide"></div><div class="scan"></div><div id="arrow"></div></div>
 
-<section>
-<h2>1. Teacher: set class location</h2>
+<section class="tab" data-tab="teacher">
+<h2>Set class location</h2>
+<label>Allowed distance (metres)</label>
 <input id="radius" type="number" value="100" min="20" placeholder="Radius in metres">
 <button id="setLoc">Use my current location</button>
 </section>
 
-<section>
-<h2>2. Register student</h2>
+<section class="tab" data-tab="register">
+<h2>Register student</h2>
 <input id="name" placeholder="Student name">
 <label><input id="consent" type="checkbox" style="width:auto"> I agree to save my face data on this device</label>
 <button id="register" class="face" disabled>Register face</button>
 </section>
 
-<section>
-<h2>3. Mark attendance</h2>
-<button id="mark" class="face" disabled>Mark my attendance</button>
+<section class="tab on" data-tab="home">
+<h2>Ready to mark?</h2>
+<button id="mark" class="face big" disabled>Mark my attendance</button>
 </section>
 
-<section>
+<section class="tab" data-tab="records">
 <h2>Attendance</h2>
 <ul id="list"></ul>
 <button id="csv">Download CSV</button>
 <button id="reset">Delete all data</button>
 </section>
 
+<nav>
+<button data-go="home" class="on"><i>✅</i>Attend</button>
+<button data-go="register"><i>🙂</i>Register</button>
+<button data-go="teacher"><i>📍</i>Teacher</button>
+<button data-go="records"><i>📋</i>Records</button>
+</nav>
+
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
 <script>
 const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
 const $ = id => document.getElementById(id);
-const say = text => $('status').textContent = text;
+let voiceOn = false;
+function say(text) {
+  $('status').textContent = text;
+  if (voiceOn && window.speechSynthesis) {
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[✅❌]/g, '')));
+  }
+}
 const load = (key, fallback) => JSON.parse(localStorage.getItem(key)) ?? fallback;
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Highlights the current stage of the attendance check
+function step(n) {
+  document.querySelectorAll('.steps span').forEach((el, i) =>
+    el.className = i < n ? 'done' : i === n ? 'now' : '');
+}
+
+function celebrate() {
+  navigator.vibrate?.(200);
+  for (let i = 0; i < 60; i++) {
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    c.style.left = Math.random() * 100 + 'vw';
+    c.style.background = `hsl(${Math.random() * 360} 90% 55%)`;
+    c.style.animationDelay = Math.random() * 0.5 + 's';
+    document.body.append(c);
+    setTimeout(() => c.remove(), 2600);
+  }
+}
 
 async function start() {
   try {
@@ -80,6 +145,7 @@ async function start() {
     $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
     document.querySelectorAll('.face').forEach(b => b.disabled = false);
     say('Ready');
+    watchFace();
   } catch (e) {
     say('Could not start: ' + e.message + '. Allow camera and open over https.');
   }
@@ -130,9 +196,14 @@ function metres(a, b) {
 async function run(button, job) {
   const buttons = document.querySelectorAll('.face');
   buttons.forEach(b => b.disabled = true);
+  $('camBox').classList.add('busy');
+  step(-1);
   try { await job(); }
   catch (e) { say('❌ ' + e.message); }
   buttons.forEach(b => b.disabled = false);
+  $('camBox').classList.remove('busy');
+  $('arrow').textContent = '';
+  show();
 }
 
 $('setLoc').onclick = async () => {
@@ -142,6 +213,7 @@ $('setLoc').onclick = async () => {
     const radius = Number($('radius').value) || 100;
     save('place', { latitude: c.latitude, longitude: c.longitude, radius });
     say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
+    show();
   } catch (e) { say('❌ ' + e.message); }
 };
 
@@ -162,6 +234,7 @@ $('mark').onclick = e => run(e.target, async () => {
   if (!place) throw new Error('Class location is not set');
   if (!students.length) throw new Error('No student is registered');
 
+  step(0);
   say('Checking location...');
   const here = await getPosition();
   if (here.accuracy > 100) throw new Error('GPS is not accurate enough. Move near a window.');
@@ -171,13 +244,17 @@ $('mark').onclick = e => run(e.target, async () => {
   const matcher = new faceapi.FaceMatcher(students.map(s =>
     new faceapi.LabeledFaceDescriptors(s.name, [new Float32Array(s.face)])), 0.5);
 
+  step(1);
   const first = await waitFor(straight, 'Look straight');
   const who = matcher.findBestMatch(first.descriptor).label;
   if (who === 'unknown') throw new Error('Face not recognised');
 
   // Random liveness challenge, so a still photo cannot just sit in front of the camera
   const left = Math.random() < 0.5;
+  step(2);
+  $('arrow').textContent = left ? '⬅️' : '➡️';
   await waitFor(t => left ? t > 0.63 : t < 0.37, 'Turn your head to your ' + (left ? 'LEFT' : 'RIGHT'));
+  $('arrow').textContent = '';
   const last = await waitFor(straight, 'Now look straight again');
   if (matcher.findBestMatch(last.descriptor).label !== who) throw new Error('Face changed during the check');
 
@@ -187,10 +264,53 @@ $('mark').onclick = e => run(e.target, async () => {
   records.push({ name: who, date: today, time: new Date().toLocaleTimeString('en-IN') });
   save('records', records);
   show();
+  step(4);
+  celebrate();
   say('✅ Present: ' + who);
 });
 
+function openTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.go === name));
+  // The camera and progress bar are only needed on the face screens
+  const camera = name === 'home' || name === 'register';
+  $('camBox').style.display = camera ? '' : 'none';
+  document.querySelector('.steps').style.display = name === 'home' ? '' : 'none';
+  scrollTo(0, 0);
+}
+
+// Tells the user what to do next
+function guide() {
+  const next = !load('place', null) ? ['teacher', '👉 First, set the class location (tap here)']
+    : !load('students', []).length ? ['register', '👉 Now register a student (tap here)']
+    : ['home', '🎉 All set! Tap "Mark my attendance"'];
+  $('hint').textContent = next[1];
+  $('hint').onclick = () => openTab(next[0]);
+}
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => openTab(b.dataset.go));
+
+$('voice').onclick = () => {
+  voiceOn = !voiceOn;
+  $('voice').textContent = voiceOn ? '🔊' : '🔇';
+  say(voiceOn ? 'Voice guide on' : 'Voice guide off');
+};
+
+// Turns the face guide green when one face is in view
+async function watchFace() {
+  const box = $('camBox');
+  if (!box.classList.contains('busy') && box.style.display !== 'none') {
+    const faces = await faceapi.detectAllFaces($('cam'), new faceapi.TinyFaceDetectorOptions());
+    box.classList.toggle('seen', faces.length === 1);
+  }
+  setTimeout(watchFace, 700);
+}
+
 function show() {
+  guide();
+  const today = new Date().toLocaleDateString('en-IN');
+  $('total').textContent = load('students', []).length;
+  $('present').textContent = load('records', []).filter(r => r.date === today).length;
   $('list').replaceChildren(...load('records', []).map(r => {
     const li = document.createElement('li');
     li.textContent = `${r.name} - ${r.date} ${r.time}`;
