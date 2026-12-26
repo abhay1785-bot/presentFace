@@ -231,8 +231,9 @@ $('register').onclick = e => run(e.target, async () => {
   const name = $('name').value.trim();
   if (!name) throw new Error('Enter your name');
   if (!$('consent').checked) throw new Error('Please tick the consent box');
+  const students = load('students', []);
+  if (students.length) throw new Error('This phone is already registered to ' + students[0].name);
   const face = await waitFor(straight, 'Look straight at the camera');
-  const students = load('students', []).filter(s => s.name !== name);
   students.push({ name, face: Array.from(face.descriptor) });
   save('students', students);
   say('✅ Registered ' + name);

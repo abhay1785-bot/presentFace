@@ -9,6 +9,7 @@ Attendance web app that uses location, face recognition and a head-turn check to
 - Face registration (with consent) and face matching
 - Random head-turn check against still photos
 - One entry per student per day
+- One registered student per phone
 - CSV download and delete-all option
 
 ## How to use
