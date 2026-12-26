@@ -55,6 +55,13 @@ nav button.on{color:var(--brand);background:#eef2ff}
 .big{font-size:20px;padding:20px}
 header{position:relative}
 .seen .guide{border-color:#34d399;border-style:solid}
+.hide{display:none!important}
+.row{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid #eef}
+.row img{width:64px;height:64px;object-fit:cover;border-radius:12px}
+.row div{flex:1;font-size:14px}
+.row button{width:auto;padding:8px 10px;font-size:13px;margin:0}
+.warn{color:#dc2626;font-weight:600}
+.alt{background:#e0e7ff;color:#3730a3}
 </style>
 </head>
 <body>
@@ -63,60 +70,96 @@ header{position:relative}
 <h1>PresentFace</h1>
 <p>Face + location attendance</p>
 </header>
-<div id="status">Loading face models...</div>
-<div id="hint"></div>
-<div class="stats"><div><b id="total">0</b>Registered</div><div><b id="present">0</b>Present today</div></div>
+<div id="status">Connecting...</div>
+
+<section id="auth" class="hide">
+<h2>Login</h2>
+<input id="email" type="email" placeholder="Email" autocomplete="email">
+<input id="password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password">
+<button id="login">Login</button>
+<button id="signup" class="alt">Create new account</button>
+</section>
+
+<div id="faceArea" class="hide">
 <div class="steps"><span>📍 Location</span><span>🙂 Face</span><span>↔️ Liveness</span><span>✅ Done</span></div>
 <div class="cam" id="camBox"><video id="cam" autoplay muted playsinline></video><div class="guide"></div><div class="scan"></div><div id="arrow"></div></div>
+</div>
 
-<section class="tab" data-tab="teacher">
-<h2>Set class location</h2>
+<section id="enrol" class="hide">
+<h2>Register your face</h2>
+<input id="name" placeholder="Your full name">
+<label><input id="consent" type="checkbox">I agree that my face data and attendance photos are saved online and shown to my teacher</label>
+<button id="register" class="face" disabled>Register face</button>
+<label>Teacher account? Verify your email instead.</label>
+<button id="verify" class="alt">Send verification email</button>
+<button id="verified" class="alt">I have verified</button>
+</section>
+
+<section id="attend" class="hide">
+<h2 id="hello">Ready to mark?</h2>
+<button id="mark" class="face big" disabled>Mark my attendance</button>
+<ul id="mine"></ul>
+</section>
+
+<div id="teacher" class="hide">
+<section>
+<h2>Class location</h2>
 <label>Allowed distance (metres)</label>
-<input id="radius" type="number" value="100" min="20" placeholder="Radius in metres">
+<input id="radius" type="number" value="100" min="20">
 <button id="setLoc">Use my current location</button>
 </section>
+<section><h2>Students</h2><div id="students"></div></section>
+<section><h2>Attendance</h2><div id="records"></div><button id="csv" class="alt">Download CSV</button></section>
+<button id="refresh">Refresh</button>
+</div>
 
-<section class="tab" data-tab="register">
-<h2>Register student</h2>
-<input id="name" placeholder="Student name">
-<label><input id="consent" type="checkbox" style="width:auto"> I agree to save my face data on this device</label>
-<button id="register" class="face" disabled>Register face</button>
-</section>
-
-<section class="tab on" data-tab="home">
-<h2>Ready to mark?</h2>
-<button id="mark" class="face big" disabled>Mark my attendance</button>
-</section>
-
-<section class="tab" data-tab="records">
-<h2>Attendance</h2>
-<ul id="list"></ul>
-<button id="csv">Download CSV</button>
-<button id="reset">Delete all data</button>
-</section>
-
-<nav>
-<button data-go="home" class="on"><i>✅</i>Attend</button>
-<button data-go="register"><i>🙂</i>Register</button>
-<button data-go="teacher"><i>📍</i>Teacher</button>
-<button data-go="records"><i>📋</i>Records</button>
-</nav>
+<button id="logout" class="alt hide">Logout</button>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
-<script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
+  serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+// This web config is meant to be public. Access is controlled by Firestore security rules.
+const app = initializeApp({
+  apiKey: "AIzaSyCE2OGuXMbr6ZEcu7NIUoxBWimLRIWbrMs",
+  authDomain: "presentface-53f20.firebaseapp.com",
+  projectId: "presentface-53f20",
+  storageBucket: "presentface-53f20.firebasestorage.app",
+  messagingSenderId: "374954675208",
+  appId: "1:374954675208:web:4a69bd90fe5b2f733295bd"
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
 const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
 const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let profile = null, records = [], modelsReady = null;
+
 let voiceOn = false;
 function say(text) {
   $('status').textContent = text;
   if (voiceOn && window.speechSynthesis) {
     speechSynthesis.cancel();
-    speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[✅❌]/g, '')));
+    speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[✅❌⚠️⏳]/gu, '')));
   }
 }
-const load = (key, fallback) => JSON.parse(localStorage.getItem(key)) ?? fallback;
-const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Date in India time, in the same format the security rules use
+function today() {
+  const d = new Date(Date.now() + 330 * 60000);
+  return d.getUTCFullYear() + '-' + (d.getUTCMonth() + 1) + '-' + d.getUTCDate();
+}
+
+// Random id for this browser, so the teacher can spot two accounts on one phone
+function deviceId() {
+  let id = localStorage.getItem('device');
+  if (!id) localStorage.setItem('device', id = crypto.randomUUID());
+  return id;
+}
 
 // Highlights the current stage of the attendance check
 function step(n) {
@@ -137,28 +180,19 @@ function celebrate() {
   }
 }
 
-async function start() {
-  // Open the camera first, so the preview shows while the face models download
-  try {
+async function startCamera() {
+  if (!$('cam').srcObject)
     $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
-  } catch (e) {
-    say('❌ Camera blocked: ' + e.message + '. Allow camera and refresh.');
-    return;
-  }
-  try {
-    let done = 0;
-    say('Camera on. Loading face models 0/3...');
-    await Promise.all([faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet]
-      .map(async net => {
-        await net.loadFromUri(MODELS);
-        say('Camera on. Loading face models ' + (++done) + '/3...');
-      }));
-    document.querySelectorAll('.face').forEach(b => b.disabled = false);
-    say('Ready');
-    watchFace();
-  } catch (e) {
-    say('❌ Face models did not load: ' + e.message + '. Check internet and refresh.');
-  }
+  modelsReady ??= Promise.all([faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net,
+    faceapi.nets.faceRecognitionNet].map(n => n.loadFromUri(MODELS)));
+  say('Camera on. Loading face models...');
+  await modelsReady;
+  document.querySelectorAll('.face').forEach(b => b.disabled = false);
+}
+
+function stopCamera() {
+  $('cam').srcObject?.getTracks().forEach(t => t.stop());
+  $('cam').srcObject = null;
 }
 
 // Returns the single face in view, or null
@@ -203,103 +237,203 @@ function metres(a, b) {
   return 12742000 * Math.asin(Math.sqrt(h));
 }
 
-async function run(button, job) {
-  const buttons = document.querySelectorAll('.face');
-  buttons.forEach(b => b.disabled = true);
-  $('camBox').classList.add('busy');
-  step(-1);
-  try { await job(); }
-  catch (e) { say('❌ ' + e.message); }
-  buttons.forEach(b => b.disabled = false);
-  $('camBox').classList.remove('busy');
-  $('arrow').textContent = '';
-  show();
+// Small photo taken at the moment attendance is marked
+function takePhoto() {
+  const v = $('cam'), c = document.createElement('canvas');
+  c.width = 320;
+  c.height = Math.round(320 * v.videoHeight / v.videoWidth);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.6);
 }
 
-$('setLoc').onclick = async () => {
-  try {
-    say('Getting location...');
-    const c = await getPosition();
-    const radius = Number($('radius').value) || 100;
-    save('place', { latitude: c.latitude, longitude: c.longitude, radius });
-    say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
-    show();
-  } catch (e) { say('❌ ' + e.message); }
-};
+// Runs a button's job with the busy animation and error messages
+async function run(job, button) {
+  button.disabled = true;
+  $('camBox').classList.add('busy');
+  try { await job(); }
+  catch (e) { say('❌ ' + e.message); }
+  button.disabled = false;
+  $('camBox').classList.remove('busy');
+  $('arrow').textContent = '';
+}
+const on = (id, job) => $(id).onclick = () => run(job, $(id));
 
-$('register').onclick = e => run(e.target, async () => {
+function screen(...ids) {
+  ['auth', 'faceArea', 'enrol', 'attend', 'teacher'].forEach(id =>
+    $(id).classList.toggle('hide', !ids.includes(id)));
+}
+
+async function isTeacher() {
+  // Only the teacher is allowed to read this document (see the security rules)
+  try { await getDoc(doc(db, 'teacher', 'check')); return true; }
+  catch { return false; }
+}
+
+async function route(user) {
+  $('logout').classList.toggle('hide', !user);
+  if (!user) { stopCamera(); screen('auth'); return say('Please login'); }
+  try {
+    if (await isTeacher()) { stopCamera(); screen('teacher'); return await loadTeacher(); }
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    profile = snap.exists() ? snap.data() : null;
+    if (!profile) {
+      screen('faceArea', 'enrol');
+      await startCamera();
+      return say('Register your face');
+    }
+    $('hello').textContent = 'Hello, ' + profile.name;
+    const mine = await getDocs(query(collection(db, 'records'), where('uid', '==', user.uid)));
+    $('mine').replaceChildren(...mine.docs.map(d => {
+      const li = document.createElement('li');
+      li.textContent = 'Present on ' + d.data().date;
+      return li;
+    }));
+    if (!profile.approved) { stopCamera(); screen('attend'); $('mark').disabled = true; return say('⏳ Waiting for teacher approval'); }
+    screen('faceArea', 'attend');
+    await startCamera();
+    say('Ready');
+  } catch (e) { say('❌ ' + e.message); }
+}
+
+on('login', async () => { say('Logging in...'); await signInWithEmailAndPassword(auth, $('email').value.trim(), $('password').value); });
+on('signup', async () => { say('Creating account...'); await createUserWithEmailAndPassword(auth, $('email').value.trim(), $('password').value); });
+$('logout').onclick = () => signOut(auth);
+
+on('verify', async () => {
+  await sendEmailVerification(auth.currentUser);
+  say('Email sent. Open the link, then tap "I have verified".');
+});
+on('verified', async () => {
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true);
+  await route(auth.currentUser);
+});
+
+on('register', async () => {
   const name = $('name').value.trim();
   if (!name) throw new Error('Enter your name');
   if (!$('consent').checked) throw new Error('Please tick the consent box');
-  const students = load('students', []);
-  if (students.length) throw new Error('This phone is already registered to ' + students[0].name);
+  const owner = localStorage.getItem('owner');
+  if (owner && owner !== auth.currentUser.uid) throw new Error('Another student is already registered on this phone');
   const face = await waitFor(straight, 'Look straight at the camera');
-  students.push({ name, face: Array.from(face.descriptor) });
-  save('students', students);
-  say('✅ Registered ' + name);
+  await setDoc(doc(db, 'users', auth.currentUser.uid), {
+    name, email: auth.currentUser.email, face: Array.from(face.descriptor),
+    device: deviceId(), approved: false
+  });
+  localStorage.setItem('owner', auth.currentUser.uid);
+  await route(auth.currentUser);
 });
 
-$('mark').onclick = e => run(e.target, async () => {
-  const place = load('place', null);
-  const students = load('students', []);
-  if (!place) throw new Error('Class location is not set');
-  if (!students.length) throw new Error('No student is registered');
-
+on('mark', async () => {
   step(0);
   say('Checking location...');
+  const snap = await getDoc(doc(db, 'config', 'place'));
+  if (!snap.exists()) throw new Error('Teacher has not set the class location');
+  const place = snap.data();
   const here = await getPosition();
   if (here.accuracy > 100) throw new Error('GPS is not accurate enough. Move near a window.');
   const distance = metres(place, here);
   if (distance > place.radius) throw new Error('You are ' + Math.round(distance) + ' m away from class');
 
-  const matcher = new faceapi.FaceMatcher(students.map(s =>
-    new faceapi.LabeledFaceDescriptors(s.name, [new Float32Array(s.face)])), 0.5);
-
+  const mine = new Float32Array(profile.face);
+  const matches = face => faceapi.euclideanDistance(face.descriptor, mine) < 0.5;
   step(1);
-  const first = await waitFor(straight, 'Look straight');
-  const who = matcher.findBestMatch(first.descriptor).label;
-  if (who === 'unknown') throw new Error('Face not recognised');
+  if (!matches(await waitFor(straight, 'Look straight'))) throw new Error('Face does not match your account');
 
-  // Random liveness challenge, so a still photo cannot just sit in front of the camera
   const left = Math.random() < 0.5;
   step(2);
   $('arrow').textContent = left ? '⬅️' : '➡️';
   await waitFor(t => left ? t > 0.63 : t < 0.37, 'Turn your head to your ' + (left ? 'LEFT' : 'RIGHT'));
   $('arrow').textContent = '';
-  const last = await waitFor(straight, 'Now look straight again');
-  if (matcher.findBestMatch(last.descriptor).label !== who) throw new Error('Face changed during the check');
+  if (!matches(await waitFor(straight, 'Now look straight again'))) throw new Error('Face changed during the check');
 
-  const today = new Date().toLocaleDateString('en-IN');
-  const records = load('records', []);
-  if (records.some(r => r.name === who && r.date === today)) throw new Error(who + ' is already marked today');
-  records.push({ name: who, date: today, time: new Date().toLocaleTimeString('en-IN') });
-  save('records', records);
-  show();
+  const uid = auth.currentUser.uid, date = today();
+  const ref = doc(db, 'records', uid + '_' + date);
+  const done = await getDocs(query(collection(db, 'records'), where('uid', '==', uid), where('date', '==', date)));
+  if (!done.empty) throw new Error('You are already marked today');
+  await setDoc(ref, { uid, name: profile.name, date, photo: takePhoto(), at: serverTimestamp() });
   step(4);
   celebrate();
-  say('✅ Present: ' + who);
+  say('✅ Present: ' + profile.name);
 });
 
-function openTab(name) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.go === name));
-  // The camera and progress bar are only needed on the face screens
-  const camera = name === 'home' || name === 'register';
-  $('camBox').style.display = camera ? '' : 'none';
-  document.querySelector('.steps').style.display = name === 'home' ? '' : 'none';
-  scrollTo(0, 0);
+function row(text, warning, photo, ...buttons) {
+  const el = document.createElement('div');
+  el.className = 'row';
+  if (photo) {
+    const img = document.createElement('img');
+    img.src = photo;
+    img.alt = 'Attendance photo';
+    el.append(img);
+  }
+  const info = document.createElement('div');
+  info.textContent = text;
+  if (warning) {
+    const w = document.createElement('p');
+    w.className = 'warn';
+    w.textContent = warning;
+    info.append(w);
+  }
+  el.append(info, ...buttons);
+  return el;
 }
 
-// Tells the user what to do next
-function guide() {
-  const next = !load('place', null) ? ['teacher', '👉 First, set the class location (tap here)']
-    : !load('students', []).length ? ['register', '👉 Now register a student (tap here)']
-    : ['home', '🎉 All set! Tap "Mark my attendance"'];
-  $('hint').textContent = next[1];
-  $('hint').onclick = () => openTab(next[0]);
+function button(label, job) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => run(job, b);
+  return b;
 }
 
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => openTab(b.dataset.go));
+async function loadTeacher() {
+  say('Loading...');
+  const [u, r] = await Promise.all([getDocs(collection(db, 'users')), getDocs(collection(db, 'records'))]);
+  const users = u.docs.map(d => ({ id: d.id, ...d.data() }));
+  records = r.docs.map(d => d.data()).sort((a, b) => (b.at?.seconds ?? 0) - (a.at?.seconds ?? 0));
+
+  $('students').replaceChildren(...users.map(s => {
+    const others = users.filter(o => o.id !== s.id);
+    const face = others.find(o => faceapi.euclideanDistance(s.face, o.face) < 0.5);
+    const phone = others.find(o => o.device === s.device);
+    const warning = [face && '⚠️ Same face as ' + face.name, phone && '⚠️ Same phone as ' + phone.name]
+      .filter(Boolean).join('. ');
+    const buttons = [];
+    if (!s.approved) buttons.push(button('Approve', async () => {
+      await updateDoc(doc(db, 'users', s.id), { approved: true });
+      await loadTeacher();
+    }));
+    buttons.push(button('Delete', async () => {
+      if (!confirm('Delete ' + s.name + ' and all their records?')) return;
+      const old = await getDocs(query(collection(db, 'records'), where('uid', '==', s.id)));
+      await Promise.all(old.docs.map(d => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, 'users', s.id));
+      await loadTeacher();
+    }));
+    return row(s.name + ' (' + s.email + ')', warning, null, ...buttons);
+  }));
+
+  $('records').replaceChildren(...records.map(x =>
+    row(x.name + ' - ' + x.date + ' ' + (x.at?.toDate().toLocaleTimeString('en-IN') ?? ''), '', x.photo)));
+  say('Teacher dashboard');
+}
+
+on('refresh', loadTeacher);
+on('setLoc', async () => {
+  say('Getting location...');
+  const c = await getPosition();
+  await setDoc(doc(db, 'config', 'place'),
+    { latitude: c.latitude, longitude: c.longitude, radius: Number($('radius').value) || 100 });
+  say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
+});
+
+$('csv').onclick = () => {
+  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const rows = [['Name', 'Date'], ...records.map(x => [x.name, x.date])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = 'attendance.csv';
+  a.click();
+};
 
 $('voice').onclick = () => {
   voiceOn = !voiceOn;
@@ -307,43 +441,7 @@ $('voice').onclick = () => {
   say(voiceOn ? 'Voice guide on' : 'Voice guide off');
 };
 
-// Turns the face guide green when one face is in view
-async function watchFace() {
-  const box = $('camBox');
-  if (!box.classList.contains('busy') && box.style.display !== 'none') {
-    const faces = await faceapi.detectAllFaces($('cam'), new faceapi.TinyFaceDetectorOptions());
-    box.classList.toggle('seen', faces.length === 1);
-  }
-  setTimeout(watchFace, 700);
-}
-
-function show() {
-  guide();
-  const today = new Date().toLocaleDateString('en-IN');
-  $('total').textContent = load('students', []).length;
-  $('present').textContent = load('records', []).filter(r => r.date === today).length;
-  $('list').replaceChildren(...load('records', []).map(r => {
-    const li = document.createElement('li');
-    li.textContent = `${r.name} - ${r.date} ${r.time}`;
-    return li;
-  }));
-}
-
-$('csv').onclick = () => {
-  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const rows = [['Name', 'Date', 'Time'], ...load('records', []).map(r => [r.name, r.date, r.time])];
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
-  a.download = 'attendance.csv';
-  a.click();
-};
-
-$('reset').onclick = () => {
-  if (confirm('Delete all saved faces and attendance?')) { localStorage.clear(); show(); say('Deleted'); }
-};
-
-show();
-start();
+onAuthStateChanged(auth, route);
 </script>
 </body>
 </html>
