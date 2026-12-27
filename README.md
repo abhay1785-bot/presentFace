@@ -12,6 +12,8 @@ Attendance web app that uses login, location, face recognition and a head-turn c
 - Random head-turn check against still photos
 - Photo taken with each attendance, visible to the teacher
 - One entry per student per day, CSV export
+- Monthly attendance history and percentage for students
+- Manual attendance correction by the teacher, labelled as manual
 
 ## How to use
 1. Student: create an account, allow the camera, register your face and wait for approval.

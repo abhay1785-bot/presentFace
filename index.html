@@ -99,6 +99,10 @@ header{position:relative}
 <section id="attend" class="hide">
 <h2 id="hello">Ready to mark?</h2>
 <button id="mark" class="face big" disabled>Mark my attendance</button>
+<h2>My history</h2>
+<input id="month" type="month">
+<div class="stats"><div><b id="days">0</b>Days present</div><div><b id="percent">0%</b>This month</div></div>
+<label>Percentage counts all days except Sundays.</label>
 <ul id="mine"></ul>
 </section>
 
@@ -140,7 +144,7 @@ const db = getFirestore(app);
 const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let profile = null, records = [], modelsReady = null, approvalTimer = null;
+let myRecords = [], profile = null, records = [], modelsReady = null, approvalTimer = null;
 
 // Turns technical errors into messages a student can act on
 function friendly(e) {
@@ -162,11 +166,34 @@ function friendly(e) {
   return e.message;
 }
 
-function addMine(date) {
-  const li = document.createElement('li');
-  li.textContent = 'Present on ' + date;
-  $('mine').append(li);
+// Lists the chosen month and works out the attendance percentage
+function showHistory() {
+  const [year, month] = $('month').value.split('-').map(Number);
+  if (!year) return;
+  const present = myRecords
+    .map(r => ({ ...r, parts: r.date.split('-').map(Number) }))
+    .filter(r => r.parts[0] === year && r.parts[1] === month)
+    .sort((a, b) => a.parts[2] - b.parts[2]);
+
+  // Count the days of this month up to today (India time), skipping Sundays
+  const now = new Date(Date.now() + 330 * 60000);
+  const current = year * 12 + month - (now.getUTCFullYear() * 12 + now.getUTCMonth() + 1);
+  const last = current < 0 ? new Date(year, month, 0).getDate() : current === 0 ? now.getUTCDate() : 0;
+  let total = 0;
+  for (let d = 1; d <= last; d++)
+    if (new Date(year, month - 1, d).getDay() !== 0 || present.some(r => r.parts[2] === d)) total++;
+
+  $('days').textContent = present.length;
+  $('percent').textContent = (total ? Math.round(present.length / total * 100) : 0) + '%';
+  $('mine').replaceChildren(...present.map(r => {
+    const li = document.createElement('li');
+    li.textContent = 'Present on ' + r.parts[2] + '/' + month + '/' + year + (r.manual ? ' (marked by teacher)' : '');
+    return li;
+  }));
 }
+const thisMonth = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 7);
+$('month').value = thisMonth();
+$('month').onchange = showHistory;
 
 let voiceOn = false;
 function say(text) {
@@ -304,7 +331,9 @@ async function route(user) {
   $('logout').classList.toggle('hide', !user);
   $('retry').classList.add('hide');
   clearTimeout(approvalTimer);
-  $('mine').replaceChildren();
+  myRecords = [];
+  $('month').value = thisMonth();
+  showHistory();
   if (!user) {
     // Leave nothing behind for the next person using this phone
     ['email', 'password', 'name'].forEach(id => $(id).value = '');
@@ -323,8 +352,8 @@ async function route(user) {
     }
     $('hello').textContent = 'Hello, ' + profile.name;
     const mine = await getDocs(query(collection(db, 'records'), where('uid', '==', user.uid)));
-    $('mine').replaceChildren();
-    mine.docs.forEach(d => addMine(d.data().date));
+    myRecords = mine.docs.map(d => d.data());
+    showHistory();
     if (!profile.approved) {
       stopCamera(); screen('attend'); $('mark').disabled = true;
       $('retry').classList.remove('hide');
@@ -418,7 +447,8 @@ on('mark', async () => {
 
   await setDoc(ref, { uid, name: profile.name, date, photo: takePhoto(), at: serverTimestamp() });
   step(4);
-  addMine(date);
+  myRecords.push({ date });
+  showHistory();
   celebrate();
   say('✅ Present: ' + profile.name);
 });
@@ -474,6 +504,7 @@ async function loadTeacher() {
       await updateDoc(doc(db, 'users', s.id), { approved: true });
       await loadTeacher();
     }));
+    if (s.approved) buttons.push(button('Mark present', () => markManually(s)));
     buttons.push(button('Delete', async () => {
       if (!confirm('Delete ' + s.name + ' and all their records?')) return;
       const old = await getDocs(query(collection(db, 'records'), where('uid', '==', s.id)));
@@ -486,13 +517,31 @@ async function loadTeacher() {
   }));
 
   $('records').replaceChildren(...records.map(x =>
-    row(x.name + ' - ' + x.date + ' ' + (x.at?.toDate().toLocaleTimeString('en-IN') ?? ''), '', x.photo)));
+    row(x.name + ' - ' + x.date + ' ' + (x.at?.toDate().toLocaleTimeString('en-IN') ?? '') +
+      (x.manual ? ' (Manual)' : ''), '', x.photo, button('Remove', async () => {
+      if (!confirm('Remove attendance of ' + x.name + ' for ' + x.date + '?')) return;
+      await deleteDoc(doc(db, 'records', x.uid + '_' + x.date));
+      await loadTeacher();
+    }))));
   if (!records.length) $('records').textContent = 'No attendance for this date';
   say('Teacher dashboard');
 }
 $('day').value = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 $('day').onchange = () => loadTeacher().catch(e => say('❌ ' + friendly(e)));
 
+// Teacher correction for a student whose face or location check failed
+async function markManually(s) {
+  if (!$('day').value) throw new Error('Choose a date in the Attendance box first');
+  const date = chosenDay();
+  if ($('day').value > new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10))
+    throw new Error('You cannot mark a future date');
+  const old = await getDocs(query(collection(db, 'records'), where('uid', '==', s.id), where('date', '==', date)));
+  if (!old.empty) throw new Error(s.name + ' is already marked on ' + date);
+  if (!confirm('Mark ' + s.name + ' present on ' + date + '?')) return;
+  await setDoc(doc(db, 'records', s.id + '_' + date),
+    { uid: s.id, name: s.name, date, manual: true, at: serverTimestamp() });
+  await loadTeacher();
+}
 on('refresh', loadTeacher);
 $('unlock').onclick = () => {
   localStorage.removeItem('owner');
