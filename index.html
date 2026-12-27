@@ -450,7 +450,7 @@ on('mark', async () => {
   if (!snap.exists()) throw new Error('Teacher has not set the class location');
   const place = snap.data();
   const here = await getPosition();
-  if (here.accuracy > 100) throw new Error('GPS is not accurate enough. Move near a window.');
+  if (here.accuracy > 200) throw new Error('GPS is only accurate to ' + Math.round(here.accuracy) + ' m. Turn on Precise location and try again.');
   const distance = metres(place, here);
   if (distance > place.radius) throw new Error('You are ' + Math.round(distance) + ' m away from class');
 
@@ -571,7 +571,7 @@ $('unlock').onclick = () => {
 on('setLoc', async () => {
   say('Getting location...');
   const c = await getPosition();
-  if (c.accuracy > 100) throw new Error('GPS is only accurate to ' + Math.round(c.accuracy) + ' m. Move near a window and try again.');
+  if (c.accuracy > 200) throw new Error('GPS is only accurate to ' + Math.round(c.accuracy) + ' m. Move near a window and try again.');
   const radius = Math.min(5000, Math.max(20, Number($('radius').value) || 100));
   await setDoc(doc(db, 'config', 'place'), { latitude: c.latitude, longitude: c.longitude, radius });
   say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
