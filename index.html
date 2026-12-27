@@ -62,6 +62,22 @@ header{position:relative}
 .row button{width:auto;padding:8px 10px;font-size:13px;margin:0}
 .warn{color:#dc2626;font-weight:600}
 .alt{background:#e0e7ff;color:#3730a3}
+.badge{display:inline-block;margin-top:8px;padding:4px 10px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35)}
+input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 4px rgba(79,70,229,.14)}
+button{transition:transform .12s ease,background-color .15s ease,box-shadow .15s ease;cursor:pointer}
+button:hover:not(:disabled){filter:brightness(1.04)}
+button:disabled{opacity:.65;cursor:not-allowed}
+section,.stats div{border:1px solid #e2e8f0}
+ul:empty::after{display:block;padding:12px;border:1px dashed #cbd5e1;border-radius:12px;text-align:center;background:#f8fafc}
+#status{border:1px solid rgba(255,255,255,.12);box-shadow:0 8px 20px rgba(15,23,42,.18);letter-spacing:.01em}
+.row:last-child{border-bottom:0}
+footer{margin-top:16px;text-align:center;font-size:12px;color:var(--muted);line-height:1.6}
+footer a{color:var(--brand)}
+@media (min-width:540px){
+  html{background:#dfe4fb}
+  body{margin:24px auto 96px;border:1px solid #dbe1f0;border-radius:28px;box-shadow:0 18px 45px rgba(30,27,75,.12)}
+  header{border-radius:27px 27px 0 0}
+}
 </style>
 </head>
 <body>
@@ -69,6 +85,7 @@ header{position:relative}
 <button id="voice">🔇</button>
 <h1>PresentFace</h1>
 <p>Face + location attendance</p>
+<span class="badge">College+ MVP</span>
 </header>
 <div id="status">Connecting...</div>
 
@@ -121,6 +138,11 @@ header{position:relative}
 
 <button id="retry" class="hide">Check again</button>
 <button id="logout" class="alt hide">Logout</button>
+
+<footer>
+With consent, face data and attendance photos are stored online and visible to the teacher.<br>
+<a href="https://github.com/abhay1785-bot/presentFace" target="_blank" rel="noopener">Source code on GitHub</a>
+</footer>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
 <script type="module">
