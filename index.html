@@ -78,6 +78,7 @@ header{position:relative}
 <input id="password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password">
 <button id="login">Login</button>
 <button id="signup" class="alt">Create new account</button>
+<button id="forgot" class="alt">Forgot password?</button>
 </section>
 
 <div id="faceArea" class="hide">
@@ -87,7 +88,7 @@ header{position:relative}
 
 <section id="enrol" class="hide">
 <h2>Register your face</h2>
-<input id="name" placeholder="Your full name">
+<input id="name" maxlength="59" placeholder="Your full name">
 <label><input id="consent" type="checkbox">I agree that my face data and attendance photos are saved online and shown to my teacher</label>
 <button id="register" class="face" disabled>Register face</button>
 <label>Teacher account? Verify your email instead.</label>
@@ -109,17 +110,19 @@ header{position:relative}
 <button id="setLoc">Use my current location</button>
 </section>
 <section><h2>Students</h2><div id="students"></div></section>
-<section><h2>Attendance</h2><div id="records"></div><button id="csv" class="alt">Download CSV</button></section>
+<section><h2>Attendance</h2><label>Date (clear it to see all)</label><input id="day" type="date"><div id="records"></div><button id="csv" class="alt">Download CSV</button></section>
 <button id="refresh">Refresh</button>
+<button id="unlock" class="alt">Unlock this phone for a new student</button>
 </div>
 
+<button id="retry" class="hide">Check again</button>
 <button id="logout" class="alt hide">Logout</button>
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+  sendEmailVerification, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where,
   serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
@@ -137,7 +140,33 @@ const db = getFirestore(app);
 const MODELS = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let profile = null, records = [], modelsReady = null;
+let profile = null, records = [], modelsReady = null, approvalTimer = null;
+
+// Turns technical errors into messages a student can act on
+function friendly(e) {
+  const messages = {
+    'auth/invalid-credential': 'Wrong email or password. New here? Tap "Create new account".',
+    'auth/invalid-email': 'Enter a valid email address',
+    'auth/missing-password': 'Enter your password',
+    'auth/weak-password': 'Password needs at least 6 characters',
+    'auth/email-already-in-use': 'This email already has an account. Tap Login.',
+    'auth/too-many-requests': 'Too many tries. Wait a few minutes.',
+    'auth/network-request-failed': 'No internet connection',
+    'permission-denied': 'Not allowed. Check your phone date, or ask your teacher.',
+    'unavailable': 'No internet connection'
+  };
+  if (messages[e.code]) return messages[e.code];
+  if (e.code === 1) return 'Allow location permission and try again';
+  if (e.code === 2 || e.code === 3) return 'Could not get location. Turn on GPS and try again.';
+  if (e.name === 'NotAllowedError') return 'Allow camera permission and try again';
+  return e.message;
+}
+
+function addMine(date) {
+  const li = document.createElement('li');
+  li.textContent = 'Present on ' + date;
+  $('mine').append(li);
+}
 
 let voiceOn = false;
 function say(text) {
@@ -183,8 +212,10 @@ function celebrate() {
 async function startCamera() {
   if (!$('cam').srcObject)
     $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+  // A failed download is forgotten, so the next try starts again
   modelsReady ??= Promise.all([faceapi.nets.tinyFaceDetector, faceapi.nets.faceLandmark68Net,
-    faceapi.nets.faceRecognitionNet].map(n => n.loadFromUri(MODELS)));
+    faceapi.nets.faceRecognitionNet].map(n => n.loadFromUri(MODELS)))
+    .catch(e => { modelsReady = null; throw e; });
   say('Camera on. Loading face models...');
   await modelsReady;
   document.querySelectorAll('.face').forEach(b => b.disabled = false);
@@ -251,7 +282,7 @@ async function run(job, button) {
   button.disabled = true;
   $('camBox').classList.add('busy');
   try { await job(); }
-  catch (e) { say('❌ ' + e.message); }
+  catch (e) { say('❌ ' + friendly(e)); }
   button.disabled = false;
   $('camBox').classList.remove('busy');
   $('arrow').textContent = '';
@@ -271,7 +302,16 @@ async function isTeacher() {
 
 async function route(user) {
   $('logout').classList.toggle('hide', !user);
-  if (!user) { stopCamera(); screen('auth'); return say('Please login'); }
+  $('retry').classList.add('hide');
+  clearTimeout(approvalTimer);
+  $('mine').replaceChildren();
+  if (!user) {
+    // Leave nothing behind for the next person using this phone
+    ['email', 'password', 'name'].forEach(id => $(id).value = '');
+    $('consent').checked = false;
+    profile = null;
+    stopCamera(); screen('auth'); return say('Please login');
+  }
   try {
     if (await isTeacher()) { stopCamera(); screen('teacher'); return await loadTeacher(); }
     const snap = await getDoc(doc(db, 'users', user.uid));
@@ -283,21 +323,45 @@ async function route(user) {
     }
     $('hello').textContent = 'Hello, ' + profile.name;
     const mine = await getDocs(query(collection(db, 'records'), where('uid', '==', user.uid)));
-    $('mine').replaceChildren(...mine.docs.map(d => {
-      const li = document.createElement('li');
-      li.textContent = 'Present on ' + d.data().date;
-      return li;
-    }));
-    if (!profile.approved) { stopCamera(); screen('attend'); $('mark').disabled = true; return say('⏳ Waiting for teacher approval'); }
+    $('mine').replaceChildren();
+    mine.docs.forEach(d => addMine(d.data().date));
+    if (!profile.approved) {
+      stopCamera(); screen('attend'); $('mark').disabled = true;
+      $('retry').classList.remove('hide');
+      waitForApproval(user);
+      return say('⏳ Waiting for teacher approval');
+    }
     screen('faceArea', 'attend');
     await startCamera();
     say('Ready');
-  } catch (e) { say('❌ ' + e.message); }
+  } catch (e) {
+    $('retry').classList.remove('hide');
+    say('❌ ' + friendly(e));
+  }
 }
+
+// Checks every 10 seconds and opens attendance as soon as the teacher approves
+function waitForApproval(user) {
+  clearTimeout(approvalTimer);
+  approvalTimer = setTimeout(async () => {
+    if (auth.currentUser?.uid !== user.uid) return;
+    try {
+      if ((await getDoc(doc(db, 'users', user.uid))).data()?.approved) return route(user);
+    } catch { /* offline: try again later */ }
+    waitForApproval(user);
+  }, 10000);
+}
+on('retry', () => route(auth.currentUser));
 
 on('login', async () => { say('Logging in...'); await signInWithEmailAndPassword(auth, $('email').value.trim(), $('password').value); });
 on('signup', async () => { say('Creating account...'); await createUserWithEmailAndPassword(auth, $('email').value.trim(), $('password').value); });
 $('logout').onclick = () => signOut(auth);
+on('forgot', async () => {
+  const email = $('email').value.trim();
+  if (!email) throw new Error('Type your email first');
+  await sendPasswordResetEmail(auth, email);
+  say('If this email has an account, a reset link has been sent. Check spam too.');
+});
 
 on('verify', async () => {
   await sendEmailVerification(auth.currentUser);
@@ -315,6 +379,7 @@ on('register', async () => {
   if (!$('consent').checked) throw new Error('Please tick the consent box');
   const owner = localStorage.getItem('owner');
   if (owner && owner !== auth.currentUser.uid) throw new Error('Another student is already registered on this phone');
+  if (!confirm('Register as a STUDENT? Teachers should tap Cancel and verify their email instead.')) return;
   const face = await waitFor(straight, 'Look straight at the camera');
   await setDoc(doc(db, 'users', auth.currentUser.uid), {
     name, email: auth.currentUser.email, face: Array.from(face.descriptor),
@@ -325,6 +390,10 @@ on('register', async () => {
 });
 
 on('mark', async () => {
+  const uid = auth.currentUser.uid, date = today();
+  const ref = doc(db, 'records', uid + '_' + date);
+  const done = await getDocs(query(collection(db, 'records'), where('uid', '==', uid), where('date', '==', date)));
+  if (!done.empty) throw new Error('You are already marked today');
   step(0);
   say('Checking location...');
   const snap = await getDoc(doc(db, 'config', 'place'));
@@ -347,12 +416,9 @@ on('mark', async () => {
   $('arrow').textContent = '';
   if (!matches(await waitFor(straight, 'Now look straight again'))) throw new Error('Face changed during the check');
 
-  const uid = auth.currentUser.uid, date = today();
-  const ref = doc(db, 'records', uid + '_' + date);
-  const done = await getDocs(query(collection(db, 'records'), where('uid', '==', uid), where('date', '==', date)));
-  if (!done.empty) throw new Error('You are already marked today');
   await setDoc(ref, { uid, name: profile.name, date, photo: takePhoto(), at: serverTimestamp() });
   step(4);
+  addMine(date);
   celebrate();
   say('✅ Present: ' + profile.name);
 });
@@ -385,9 +451,13 @@ function button(label, job) {
   return b;
 }
 
+// The date box gives 2026-01-05; records store 2026-1-5
+const chosenDay = () => $('day').value.split('-').map(Number).join('-');
+
 async function loadTeacher() {
   say('Loading...');
-  const [u, r] = await Promise.all([getDocs(collection(db, 'users')), getDocs(collection(db, 'records'))]);
+  const [u, r] = await Promise.all([getDocs(collection(db, 'users')), getDocs($('day').value
+    ? query(collection(db, 'records'), where('date', '==', chosenDay())) : collection(db, 'records'))]);
   const users = u.docs.map(d => ({ id: d.id, ...d.data() }));
   records = r.docs.map(d => d.data()).sort((a, b) => (b.at?.seconds ?? 0) - (a.at?.seconds ?? 0));
 
@@ -398,7 +468,9 @@ async function loadTeacher() {
     const warning = [face && '⚠️ Same face as ' + face.name, phone && '⚠️ Same phone as ' + phone.name]
       .filter(Boolean).join('. ');
     const buttons = [];
-    if (!s.approved) buttons.push(button('Approve', async () => {
+    // One face, one approved account
+    const taken = others.some(o => o.approved && faceapi.euclideanDistance(s.face, o.face) < 0.5);
+    if (!s.approved && !taken) buttons.push(button('Approve', async () => {
       await updateDoc(doc(db, 'users', s.id), { approved: true });
       await loadTeacher();
     }));
@@ -407,6 +479,7 @@ async function loadTeacher() {
       const old = await getDocs(query(collection(db, 'records'), where('uid', '==', s.id)));
       await Promise.all(old.docs.map(d => deleteDoc(d.ref)));
       await deleteDoc(doc(db, 'users', s.id));
+      if (localStorage.getItem('owner') === s.id) localStorage.removeItem('owner');
       await loadTeacher();
     }));
     return row(s.name + ' (' + s.email + ')', warning, null, ...buttons);
@@ -414,21 +487,30 @@ async function loadTeacher() {
 
   $('records').replaceChildren(...records.map(x =>
     row(x.name + ' - ' + x.date + ' ' + (x.at?.toDate().toLocaleTimeString('en-IN') ?? ''), '', x.photo)));
+  if (!records.length) $('records').textContent = 'No attendance for this date';
   say('Teacher dashboard');
 }
+$('day').value = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+$('day').onchange = () => loadTeacher().catch(e => say('❌ ' + friendly(e)));
 
 on('refresh', loadTeacher);
+$('unlock').onclick = () => {
+  localStorage.removeItem('owner');
+  say('✅ This phone can register a new student');
+};
 on('setLoc', async () => {
   say('Getting location...');
   const c = await getPosition();
-  await setDoc(doc(db, 'config', 'place'),
-    { latitude: c.latitude, longitude: c.longitude, radius: Number($('radius').value) || 100 });
+  if (c.accuracy > 100) throw new Error('GPS is only accurate to ' + Math.round(c.accuracy) + ' m. Move near a window and try again.');
+  const radius = Math.min(5000, Math.max(20, Number($('radius').value) || 100));
+  await setDoc(doc(db, 'config', 'place'), { latitude: c.latitude, longitude: c.longitude, radius });
   say('✅ Class location saved (accuracy ' + Math.round(c.accuracy) + ' m)');
 });
 
 $('csv').onclick = () => {
   const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const rows = [['Name', 'Date'], ...records.map(x => [x.name, x.date])];
+  const rows = [['Name', 'Date', 'Time'],
+    ...records.map(x => [x.name, x.date, x.at?.toDate().toLocaleTimeString('en-IN') ?? ''])];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
   a.download = 'attendance.csv';

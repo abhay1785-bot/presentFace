@@ -6,7 +6,8 @@ Attendance web app that uses login, location, face recognition and a head-turn c
 
 ## Features
 - Email login with teacher approval of each student
-- Teacher is warned when two accounts have a similar face or share a browser
+- Teacher is warned when two accounts have a similar face or share a browser, and cannot approve a face that is already approved
+- Password reset and date-wise attendance view
 - Geofence set by the teacher
 - Random head-turn check against still photos
 - Photo taken with each attendance, visible to the teacher
