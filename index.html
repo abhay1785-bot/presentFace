@@ -161,7 +161,8 @@ function friendly(e) {
   };
   if (messages[e.code]) return messages[e.code];
   if (e.code === 1) return 'Allow location permission and try again';
-  if (e.code === 2 || e.code === 3) return 'Could not get location. Turn on GPS and try again.';
+  if (e.code === 2) return 'Phone could not find your location (code 2). Check that Location is on for Chrome.';
+  if (e.code === 3) return 'Location took too long (code 3). Move near a window and try again.';
   if (e.name === 'NotAllowedError') return 'Allow camera permission and try again';
   return e.message;
 }
@@ -281,10 +282,30 @@ async function waitFor(test, message) {
 
 const straight = t => t > 0.43 && t < 0.57;
 
+// Keeps listening until the reading is good enough, for up to 30 seconds.
+// Also asks for a network-based location, which works better indoors.
 function getPosition() {
-  return new Promise((resolve, reject) =>
-    navigator.geolocation.getCurrentPosition(p => resolve(p.coords), reject,
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+  return new Promise((resolve, reject) => {
+    let best = null, lastError = null, watch = null, timer = null, done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      navigator.geolocation.clearWatch(watch);
+      clearTimeout(timer);
+      best ? resolve(best) : reject(lastError ?? { code: 3 });
+    };
+    const found = p => {
+      if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
+      if (best.accuracy <= 50) finish();
+    };
+    const failed = e => {
+      lastError = e;
+      if (e.code === 1) finish(); // permission denied: waiting will not help
+    };
+    timer = setTimeout(finish, 30000);
+    watch = navigator.geolocation.watchPosition(found, failed, { enableHighAccuracy: true, maximumAge: 0 });
+    navigator.geolocation.getCurrentPosition(found, failed, { enableHighAccuracy: false, maximumAge: 0, timeout: 25000 });
+  });
 }
 
 function metres(a, b) {
